@@ -92,10 +92,24 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
         user = db.query(User).filter(User.email == typed.lower()).first()
     if not user:
         burn_password_check(body.password)
-    # The public log-in page is for customers; the operator signs in on the console's own page. The wrong
-    # page answers exactly like a wrong password, so the public page never reveals an operator account.
-    wrong_door = user is not None and user.is_superadmin != body.console
-    if not user or not verify_password(body.password, user.hashed_password) or not user.is_active or wrong_door:
+    correct = user is not None and verify_password(body.password, user.hashed_password)
+
+    # A customer who ends up on the console's page is simply in the wrong place, and their own password
+    # proves it, so they are told where to go. The reverse is never spelled out: an operator account typed
+    # into the public page answers exactly like a wrong password, so that page cannot reveal one exists.
+    if correct and user.is_active and body.console and not user.is_superadmin:
+        logger.info("customer account used on the console page: %s", user.id)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This page is for the platform operator. Customers sign in at /login.",
+            headers={"X-Auth-Reason": "wrong-door"},
+        )
+
+    if not correct or not user.is_active or user.is_superadmin != body.console:
+        # why, for the server log only: the answer to the caller stays the same either way
+        reason = ("no such login" if user is None else "wrong password" if not correct
+                  else "account switched off" if not user.is_active else "operator account on the public page")
+        logger.info("login refused (%s), console=%s", reason, body.console)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",

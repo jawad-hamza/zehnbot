@@ -22,8 +22,12 @@ def test_the_public_login_never_admits_or_reveals_the_operator(api, superadmin):
     wrong = api.post("/api/auth/login", json={"email": "root", "password": "nope-nope-nope"})
     assert public.status_code == wrong.status_code == 401
     assert public.json() == wrong.json() == {"detail": "Invalid credentials"}    # same answer as a wrong password
-    # the console's page is only for the operator
-    assert api.post("/api/auth/login", json={"email": "owner@acme.com", "password": PASSWORD, "console": True}).status_code == 401
+    # a customer on the console's page is told where to go, since their own password proves who they are
+    misplaced = api.post("/api/auth/login", json={"email": "owner@acme.com", "password": PASSWORD, "console": True})
+    assert misplaced.status_code == 403
+    assert "/login" in misplaced.json()["detail"] and misplaced.headers["x-auth-reason"] == "wrong-door"
+    # ...but a wrong password there still says nothing at all
+    assert api.post("/api/auth/login", json={"email": "owner@acme.com", "password": "not-it", "console": True}).status_code == 401
     assert api.post("/api/auth/login", json={"email": "owner@acme.com", "password": PASSWORD}).status_code == 200
     assert api.post("/api/auth/login", json={"email": "root", "password": PASSWORD, "console": True}).status_code == 200
 

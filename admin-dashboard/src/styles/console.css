@@ -1,0 +1,165 @@
+/* The operator console's sign-in: a terminal, not a marketing page. Dark, monospaced, lime on ink.
+   Scoped to .cn-* so nothing here can touch the customer-facing pages. */
+
+.cn {
+  --cn-ink: #08070d;
+  --cn-line: rgba(206, 253, 33, 0.22);
+  --cn-lime: #cefd21;
+  --cn-dim: #7c8f5a;
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: #08070d;
+  color: #d7e8b4;
+  font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  overflow: hidden;
+}
+
+/* A faint grid that drifts, and a slow scan line: enough to feel alive, not enough to distract */
+.cn::before {
+  content: "";
+  position: absolute;
+  inset: -50%;
+  background:
+    linear-gradient(var(--cn-line) 1px, transparent 1px) 0 0 / 100% 38px,
+    linear-gradient(90deg, var(--cn-line) 1px, transparent 1px) 0 0 / 38px 100%;
+  opacity: 0.35;
+  transform: perspective(520px) rotateX(58deg) translateY(-8%);
+  animation: cn-drift 14s linear infinite;
+  pointer-events: none;
+}
+.cn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 0%, rgba(206, 253, 33, 0.07) 48%, transparent 52%);
+  background-size: 100% 220px;
+  animation: cn-scan 7s linear infinite;
+  pointer-events: none;
+}
+
+.cn-box {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 420px;
+  background: rgba(10, 12, 8, 0.82);
+  border: 1px solid var(--cn-line);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 24px 70px rgba(0, 0, 0, 0.8), 0 0 60px rgba(206, 253, 33, 0.07);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+}
+
+.cn-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--cn-line);
+  background: rgba(206, 253, 33, 0.05);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cn-dim);
+}
+.cn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cn-lime); box-shadow: 0 0 10px var(--cn-lime); animation: cn-pulse 2.4s ease-in-out infinite; }
+.cn-bar-right { margin-left: auto; font-size: 11px; letter-spacing: 0.1em; }
+
+.cn-body { padding: 26px 22px 22px; }
+
+.cn-title {
+  margin: 0 0 4px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #eaffc0;
+  text-shadow: 0 0 18px rgba(206, 253, 33, 0.35);
+}
+.cn-title::before { content: "> "; color: var(--cn-lime); }
+.cn-sub { margin: 0 0 22px; font-size: 12.5px; color: var(--cn-dim); min-height: 18px; }
+.cn-caret { display: inline-block; width: 8px; background: var(--cn-lime); margin-left: 2px; animation: cn-blink 1.1s steps(1) infinite; }
+
+.cn-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.cn-label { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--cn-dim); }
+.cn-input {
+  width: 100%;
+  padding: 11px 13px;
+  font: inherit;
+  font-size: 14px;
+  color: #eaffc0;
+  background: rgba(206, 253, 33, 0.04);
+  border: 1px solid var(--cn-line);
+  border-radius: 8px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.cn-input::placeholder { color: #55663c; }
+.cn-input:focus {
+  border-color: var(--cn-lime);
+  background: rgba(206, 253, 33, 0.07);
+  box-shadow: 0 0 0 3px rgba(206, 253, 33, 0.16), 0 0 24px rgba(206, 253, 33, 0.12) inset;
+}
+.cn-password { position: relative; display: flex; align-items: center; }
+.cn-password .cn-input { padding-right: 44px; }
+.cn-password button {
+  position: absolute;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--cn-dim);
+  cursor: pointer;
+}
+.cn-password button:hover { color: var(--cn-lime); background: rgba(206, 253, 33, 0.08); }
+
+.cn-btn {
+  width: 100%;
+  margin-top: 4px;
+  padding: 12px 16px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #08070d;
+  background: var(--cn-lime);
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.2s, opacity 0.2s;
+}
+.cn-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 8px 26px rgba(206, 253, 33, 0.3); }
+.cn-btn:active:not(:disabled) { transform: translateY(0) scale(0.99); }
+.cn-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.cn-error {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #ffb4b4;
+  background: rgba(255, 90, 90, 0.08);
+  border: 1px solid rgba(255, 90, 90, 0.35);
+  border-radius: 8px;
+}
+.cn-error::before { content: "!"; font-weight: 700; color: #ff8080; }
+
+.cn-foot { margin: 18px 0 0; font-size: 11.5px; letter-spacing: 0.08em; color: #4d5a38; text-align: center; }
+
+@keyframes cn-drift { to { background-position: 0 38px, 38px 0; } }
+@keyframes cn-scan { to { background-position: 0 220px; } }
+@keyframes cn-blink { 50% { opacity: 0; } }
+@keyframes cn-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .cn::before, .cn::after, .cn-dot, .cn-caret { animation: none; }
+}
