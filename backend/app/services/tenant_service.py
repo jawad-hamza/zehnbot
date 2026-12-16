@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import PLANS
@@ -16,6 +18,25 @@ def normalise_login(value: str) -> str:
     return value.lower() if "@" in value else value
 
 
+def find_login(typed: str, db: Session) -> Optional[User]:
+    """The login someone means by what they typed. Addresses are stored lower-cased, but a few older ones
+    were saved exactly as typed: those are still found, as long as only one login can be meant."""
+    typed = typed.strip()
+    for candidate in dict.fromkeys((typed, typed.lower())):
+        user = db.query(User).filter(User.email == candidate).first()
+        if user:
+            return user
+    matches = db.query(User).filter(func.lower(User.email) == typed.lower()).limit(2).all()
+    return matches[0] if len(matches) == 1 else None
+
+
+def login_taken(email: str, db: Session, except_user_id=None) -> bool:
+    query = db.query(User.id).filter(func.lower(User.email) == email.lower())
+    if except_user_id is not None:
+        query = query.filter(User.id != except_user_id)
+    return query.first() is not None
+
+
 def plan_defaults(plan: str) -> dict:
     if plan not in PLANS:
         raise HTTPException(status_code=400, detail=f"Unknown plan. Choose one of: {', '.join(PLANS)}")
@@ -27,7 +48,7 @@ def create_tenant_with_owner(name: str, plan: str, owner_email: str, owner_passw
     sign-ups that still have to confirm their email address."""
     defaults = plan_defaults(plan)
     email = normalise_login(owner_email)
-    if db.query(User.id).filter(User.email == email).first():
+    if login_taken(email, db):
         raise HTTPException(status_code=409, detail="That email is already registered")
 
     tenant = Tenant(name=name.strip(), plan=plan, **defaults)

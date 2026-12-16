@@ -96,6 +96,33 @@ def read_email_verification_token(token: str) -> dict:
     return jwt.decode(token, _verify_key(), algorithms=["HS256"], options={"require": ["exp", "sub", "eml"]})
 
 
+def _email_change_key() -> str:
+    # Its own signing key again: none of these links can stand in for another
+    return hashlib.sha256((settings.SECRET_KEY + ":change-email").encode()).hexdigest()
+
+
+def _email_fingerprint(email: str) -> str:
+    return hashlib.sha256(email.lower().encode()).hexdigest()[:16]
+
+
+def create_email_change_token(user_id: str, current_email: str, new_email: str, hashed_password: str) -> str:
+    """Single use by construction: it names the address being replaced, so it stops working once the
+    change is made. It also stops working when the password changes."""
+    now = datetime.now(timezone.utc)
+    payload = {"sub": user_id, "new": new_email, "old": _email_fingerprint(current_email),
+               "pw": password_fingerprint(hashed_password), "iat": now, "exp": now + timedelta(hours=VERIFY_EMAIL_HOURS)}
+    return jwt.encode(payload, _email_change_key(), algorithm="HS256")
+
+
+def read_email_change_token(token: str) -> dict:
+    return jwt.decode(token, _email_change_key(), algorithms=["HS256"], options={"require": ["exp", "sub", "new", "old", "pw"]})
+
+
+def email_change_token_matches(current_email: str, hashed_password: str, payload: dict) -> bool:
+    return (hmac.compare_digest(str(payload.get("old", "")), _email_fingerprint(current_email))
+            and hmac.compare_digest(str(payload.get("pw", "")), password_fingerprint(hashed_password)))
+
+
 RESET_PASSWORD_MINUTES = 60
 
 

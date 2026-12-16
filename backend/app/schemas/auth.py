@@ -1,6 +1,6 @@
 from typing import Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, TypeAdapter, field_validator
 
 from app.services.auth_service import validate_new_password
 
@@ -26,6 +26,10 @@ class SignupResponse(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=2000)
+
+
+class ConfirmEmailChangeRequest(BaseModel):
     token: str = Field(min_length=10, max_length=2000)
 
 
@@ -74,6 +78,14 @@ class ChangeCredentialsRequest(BaseModel):
         if v:
             validate_new_password(v)
         return v or None
+
+
+def is_email_address(value: str) -> bool:
+    try:
+        TypeAdapter(EmailStr).validate_python(value)
+        return True
+    except ValueError:
+        return False
 
 
 class TenantSummary(BaseModel):

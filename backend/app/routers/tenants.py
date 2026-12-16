@@ -21,7 +21,7 @@ from app.schemas.tenant import (
     TenantUserResponse,
 )
 from app.services.auth_service import hash_password
-from app.services.tenant_service import create_tenant_with_owner, normalise_login, plan_defaults
+from app.services.tenant_service import create_tenant_with_owner, login_taken, normalise_login, plan_defaults
 from app.services.usage_service import get_usage
 
 router = APIRouter(dependencies=[Depends(require_superadmin)])
@@ -106,7 +106,7 @@ def delete_tenant(tenant_id: uuid.UUID, db: Session = Depends(get_db)):
 def add_tenant_user(tenant_id: uuid.UUID, body: TenantUserCreate, db: Session = Depends(get_db)):
     tenant = _get_tenant(tenant_id, db)
     email = normalise_login(body.email)
-    if db.query(User.id).filter(User.email == email).first():
+    if login_taken(email, db):
         raise HTTPException(status_code=409, detail="That email is already registered")
     user = User(email=email, hashed_password=hash_password(body.password), role=ROLE_TENANT_ADMIN, tenant_id=tenant.id,
                 email_verified_at=datetime.now(timezone.utc))   # created by the operator: nothing to confirm

@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import { useAuthStore } from "../store/authStore";
 
 // The public pages look the same to everyone, the operator included
-const PUBLIC_PAGES = new Set(["/", "/login", "/signup", "/verify-email"]);
+const PUBLIC_PAGES = new Set(["/", "/login", "/signup", "/verify-email", "/confirm-email"]);
 
 /**
  * ZehnBot's own customer-support chat, in the corner of this app's pages: the real widget, running the bot

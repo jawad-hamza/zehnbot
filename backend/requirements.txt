@@ -15,6 +15,10 @@ anthropic==1.6.0
 google-genai==2.24.0
 beautifulsoup4==4.15.0
 requests==2.34.2
+# net_guard.py hooks into how these three open connections, so they only move together with its tests
+urllib3==2.8.1
+httpx2==2.18.1
+httpcore2==2.18.1
 pypdf==6.19.0
 python-docx==1.2.0
 python-multipart==0.0.32

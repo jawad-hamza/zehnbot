@@ -94,6 +94,8 @@ class Settings(BaseSettings):
     RATE_SIGNUP_PER_IP_PER_HOUR: int = 3
     RATE_CONTACT_PER_IP_PER_HOUR: int = 5
     RATE_VERIFY_EMAIL_PER_ADDRESS_PER_HOUR: int = 4
+    RATE_CREDENTIAL_CHANGES_PER_USER_PER_HOUR: int = 10
+    RATE_KNOWLEDGE_IMPORTS_PER_TENANT_PER_HOUR: int = 60     # files and web pages are counted apart
 
     # Without a mail server nobody can prove an address is theirs, so password sign-up stays closed even when
     # ALLOW_SIGNUP is true. Set this to true ONLY for local testing: anyone can then register any address.
