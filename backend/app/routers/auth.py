@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -16,6 +17,7 @@ from app.models.user import User
 from app.schemas.auth import (
     AuthConfig,
     ChangeCredentialsRequest,
+    ConfirmEmailChangeRequest,
     ForgotPasswordRequest,
     LoginRequest,
     ResendVerificationRequest,
@@ -26,6 +28,7 @@ from app.schemas.auth import (
     TokenResponse,
     UserInfo,
     VerifyEmailRequest,
+    is_email_address,
 )
 from app.routers.support import demo_client_id
 from app.services import rate_limit
@@ -34,19 +37,27 @@ from app.services.auth_service import (
     RESET_PASSWORD_MINUTES,
     burn_password_check,
     create_access_token,
+    create_email_change_token,
     create_email_verification_token,
     create_password_reset_token,
+    email_change_token_matches,
     email_matches_token,
     has_usable_password,
     hash_password,
+    read_email_change_token,
     read_email_verification_token,
     read_password_reset_token,
     reset_token_matches,
     unusable_password,
     verify_password,
 )
-from app.services.email_service import send_password_reset_email, send_verification_email
-from app.services.tenant_service import create_tenant_with_owner, normalise_login
+from app.services.email_service import (
+    send_email_change_confirmation,
+    send_email_changed_notice,
+    send_password_reset_email,
+    send_verification_email,
+)
+from app.services.tenant_service import create_tenant_with_owner, find_login, login_taken, normalise_login
 from app.services.usage_service import get_usage
 
 router = APIRouter()
@@ -86,10 +97,7 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
     rate_limit.enforce("login-ip", rate_limit.client_ip(request), settings.RATE_LOGIN_PER_IP_PER_5MIN, 300, detail)
     rate_limit.enforce("login-acct", body.email.strip().lower(), settings.RATE_LOGIN_PER_ACCOUNT_PER_5MIN, 300, detail)
 
-    typed = body.email.strip()
-    user = db.query(User).filter(User.email == typed).first()
-    if not user and typed != typed.lower():
-        user = db.query(User).filter(User.email == typed.lower()).first()
+    user = find_login(body.email, db)
     if not user:
         burn_password_check(body.password)
     correct = user is not None and verify_password(body.password, user.hashed_password)
@@ -175,9 +183,16 @@ def verify_email(body: VerifyEmailRequest, request: Request, db: Session = Depen
         raise expired
     if not user.is_superadmin and (user.tenant is None or not user.tenant.is_active):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account is suspended.")
-    if user.email_verified_at is None:
-        user.email_verified_at = datetime.now(timezone.utc)
-        db.commit()
+    # The link signs in once. A copy of the email found later (a forwarded message, a shared inbox) opens nothing.
+    first_use = (
+        db.query(User)
+        .filter(User.id == user.id, User.email_verified_at.is_(None))
+        .update({"email_verified_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    )
+    db.commit()
+    if not first_use:
+        raise HTTPException(status_code=400, detail="This address is already confirmed. Log in with your email and password.")
+    db.refresh(user)
     return TokenResponse(access_token=create_access_token(str(user.id), user.hashed_password))
 
 
@@ -187,7 +202,7 @@ def resend_verification(body: ResendVerificationRequest, request: Request, backg
     rate_limit.enforce("verify-ip", rate_limit.client_ip(request), settings.RATE_LOGIN_PER_IP_PER_5MIN, 300)
     rate_limit.enforce("verify-addr", email, settings.RATE_VERIFY_EMAIL_PER_ADDRESS_PER_HOUR, 3600,
                        "A link was sent a moment ago. Check your inbox and spam folder.")
-    user = db.query(User).filter(User.email == email).first()
+    user = find_login(email, db)
     if user is not None and user.is_active and _needs_verification(user):
         _send_verification(user, background)
     # the same answer either way: this must not reveal who has an account
@@ -208,7 +223,7 @@ def forgot_password(body: ForgotPasswordRequest, request: Request, background: B
     rate_limit.enforce("reset-ip", rate_limit.client_ip(request), settings.RATE_LOGIN_PER_IP_PER_5MIN, 300)
     rate_limit.enforce("reset-addr", email, settings.RATE_VERIFY_EMAIL_PER_ADDRESS_PER_HOUR, 3600,
                        "A link was sent a moment ago. Check your inbox and spam folder.")
-    user = db.query(User).filter(User.email == email).first()
+    user = find_login(email, db)
     if (
         user is not None
         and user.is_active
@@ -295,7 +310,7 @@ def google_callback(
     if user is not None and user.is_superadmin:
         return _back_to_login("no-account")      # Google sign-in is the customers' door, never the operator's
     if user is None:
-        user = db.query(User).filter(User.email == identity.email).first()
+        user = find_login(identity.email, db)
         if user is not None and user.is_superadmin:
             return _back_to_login("no-account")
         if user is not None:
@@ -350,17 +365,27 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 @router.post("/change-credentials")
 def change_credentials(
     body: ChangeCredentialsRequest,
+    background: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    rate_limit.enforce("change-login", str(user.id), settings.RATE_CREDENTIAL_CHANGES_PER_USER_PER_HOUR, 3600,
+                       "That is a lot of changes in one hour. Try again later.")
     # A login that has only ever used Google has no password to confirm; it is setting its first one
     if has_usable_password(user.hashed_password) and not verify_password(body.current_password or "", user.hashed_password):
         raise HTTPException(status_code=401, detail="Current password is incorrect")
 
-    if body.new_email and body.new_email.strip() != user.email:
-        new_email = body.new_email.strip()
-        taken = db.query(User).filter(User.email == new_email, User.id != user.id).first()
-        if taken:
+    new_email = normalise_login(body.new_email or "")
+    changing_email = bool(new_email) and new_email != user.email
+    # A customer's address only changes once its inbox says yes. The operator's own login is exempt, like everywhere else.
+    by_link = changing_email and settings.email_enabled and not user.is_superadmin
+    if by_link:
+        if not is_email_address(new_email):
+            raise HTTPException(status_code=400, detail="Enter a valid email address.")
+        rate_limit.enforce("verify-addr", new_email, settings.RATE_VERIFY_EMAIL_PER_ADDRESS_PER_HOUR, 3600,
+                           "A link was sent a moment ago. Check your inbox and spam folder.")
+    elif changing_email:
+        if login_taken(new_email, db, except_user_id=user.id):
             raise HTTPException(status_code=409, detail="Username already in use")
         user.email = new_email
 
@@ -369,9 +394,43 @@ def change_credentials(
 
     db.commit()
     db.refresh(user)
+    if by_link and not login_taken(new_email, db, except_user_id=user.id):
+        # Nothing is said when the address already has a login: that would tell any customer who our others are
+        token = create_email_change_token(str(user.id), user.email, new_email, user.hashed_password)
+        background.add_task(send_email_change_confirmation, new_email, f"{settings.public_base_url}/confirm-email?token={quote(token)}")
     # Changing the password kills every existing token, so hand back a fresh one
     return {
         "success": True,
         "email": user.email,
+        "email_confirmation_sent": by_link,
         "access_token": create_access_token(str(user.id), user.hashed_password),
     }
+
+
+@router.post("/confirm-email-change")
+def confirm_email_change(body: ConfirmEmailChangeRequest, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """The link sent to the new address. It makes the change and nothing else: it does not sign anyone in."""
+    rate_limit.enforce("login-ip", rate_limit.client_ip(request), settings.RATE_LOGIN_PER_IP_PER_5MIN, 300)
+    expired = HTTPException(status_code=400, detail="This link is not valid any more. Change your email again from Settings.")
+    try:
+        payload = read_email_change_token(body.token)
+        user = db.query(User).filter(User.id == uuid.UUID(payload["sub"])).first()
+    except Exception:
+        raise expired
+    if user is None or not user.is_active or not email_change_token_matches(user.email, user.hashed_password, payload):
+        raise expired
+    old_email, new_email = user.email, normalise_login(str(payload["new"]))
+    taken = HTTPException(status_code=409, detail="That address already has a ZehnBot login.")    # only its own inbox gets to read this
+    if login_taken(new_email, db, except_user_id=user.id):
+        raise taken
+    user.email = new_email
+    user.email_verified_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise taken
+    logger.info("login email changed for %s from %s", user.id, rate_limit.client_ip(request))
+    if is_email_address(old_email):
+        background.add_task(send_email_changed_notice, old_email, new_email)
+    return {"success": True, "email": new_email}

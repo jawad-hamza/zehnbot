@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Iterator, List, Tuple, Optional
 
 from app.config import settings
-from app.services.net_guard import UnsafeURLError, assert_public_url
+from app.services.net_guard import PublicOnlyTransport, UnsafeURLError, assert_public_url
 from app.services.providers import ANTHROPIC_PROTOCOL, OPENAI_PROTOCOL, Provider, get_provider
 
 # OpenAI reasoning-style models only accept the default temperature
@@ -90,8 +90,10 @@ def _openai_request(messages, provider: Provider, model, key, base_url, trusted)
     client_kwargs = {}
     if not trusted:
         # The SDK follows redirects by default. For a tenant-supplied endpoint that would let a
-        # public URL bounce the request (and the API key) to an internal address.
-        client_kwargs["http_client"] = openai.DefaultHttpxClient(follow_redirects=False, timeout=settings.AI_TIMEOUT_SECONDS)
+        # public URL bounce the request (and the API key) to an internal address. The transport refuses
+        # internal addresses at the moment of connecting, whatever the name resolved to a moment ago.
+        client_kwargs["http_client"] = openai.DefaultHttpxClient(
+            follow_redirects=False, timeout=settings.AI_TIMEOUT_SECONDS, transport=PublicOnlyTransport(), trust_env=False)
     client = openai.OpenAI(
         api_key=key,
         base_url=base_url,

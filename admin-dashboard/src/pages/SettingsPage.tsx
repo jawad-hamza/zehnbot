@@ -102,11 +102,17 @@ function LoginCard() {
       });
       // a password change revokes the old session token; the server hands back a new one
       setToken(res.data.access_token, useAuthStore.getState().kind ?? "tenant");
-      setCurrentEmail(newEmail);
+      setCurrentEmail(res.data.email);
+      setNewEmail(res.data.email);      // unchanged until the link in the new inbox is opened
       setCurrentPassword("");
       if (newPassword) setHasPassword(true);
       setNewPassword("");
-      setNote({ type: "ok", text: "Login details updated." });
+      setNote({
+        type: "ok",
+        text: res.data.email_confirmation_sent
+          ? `${newPassword ? "Password updated. " : ""}If ${newEmail} can be used, we have sent it a link. Open it within 24 hours to finish. Until then, keep logging in with ${res.data.email}.`
+          : "Login details updated.",
+      });
     } catch (err: unknown) {
       setNote({ type: "err", text: errorDetail(err, "Could not update your login details.") });
     } finally {

@@ -15,7 +15,7 @@ import AnalyticsPage from "./pages/AnalyticsPage";
 import OverviewPage from "./pages/OverviewPage";
 import HomeRoute from "./pages/HomeRoute";
 import EnquiriesPage from "./pages/EnquiriesPage";
-import { AuthCallbackPage, VerifyEmailPage } from "./pages/AuthLandingPages";
+import { AuthCallbackPage, ConfirmEmailChangePage, VerifyEmailPage } from "./pages/AuthLandingPages";
 import SupportWidget from "./components/SupportWidget";
 import ConsoleLoginPage from "./pages/ConsoleLoginPage";
 import { ForgotPasswordPage, ResetPasswordPage } from "./pages/PasswordResetPages";
@@ -36,6 +36,7 @@ export default function App() {
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
+        <Route path="/confirm-email" element={<ConfirmEmailChangePage />} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
         <Route
           element={

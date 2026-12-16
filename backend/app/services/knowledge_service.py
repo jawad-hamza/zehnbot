@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models.knowledge import KnowledgeChunk
-from app.services import embedding_service
+from app.services import embedding_service, file_extract
 from app.services.net_guard import UnsafeURLError, safe_get
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,10 @@ class KnowledgeLimitError(Exception):
     pass
 
 
+def _limit_reached() -> KnowledgeLimitError:
+    return KnowledgeLimitError(f"Knowledge limit reached ({settings.MAX_CHUNKS_PER_CLIENT} chunks). Delete a source first.")
+
+
 def split_into_chunks(text_value: str) -> List[str]:
     """Overlapping ~700 character chunks, cut on a word boundary where one is close."""
     text_value = re.sub(r"\s+", " ", text_value).strip()
@@ -65,6 +69,17 @@ def replace_source(raw_text: str, client_db_id, source_label: str, db: Session) 
     return _insert_chunks(raw_text, client_db_id, source_label, db)
 
 
+def ensure_room(client_db_id, source_label: str, db: Session) -> None:
+    """Refuse before doing any work for a bot that is already full. The source being replaced does not count."""
+    others = (
+        db.query(func.count(KnowledgeChunk.id))
+        .filter(KnowledgeChunk.client_id == client_db_id, KnowledgeChunk.source_label != source_label[:255])
+        .scalar()
+    )
+    if others >= settings.MAX_CHUNKS_PER_CLIENT:
+        raise _limit_reached()
+
+
 def delete_knowledge(client_db_id, db: Session, source_label: Optional[str] = None) -> int:
     query = db.query(KnowledgeChunk).filter(KnowledgeChunk.client_id == client_db_id)
     if source_label is not None:
@@ -84,7 +99,7 @@ def _insert_chunks(raw_text: str, client_db_id, source_label: str, db: Session) 
     room = settings.MAX_CHUNKS_PER_CLIENT - existing
     if room <= 0:
         db.rollback()
-        raise KnowledgeLimitError(f"Knowledge limit reached ({settings.MAX_CHUNKS_PER_CLIENT} chunks). Delete a source first.")
+        raise _limit_reached()
     chunks = chunks[:room]
     start_index = (last_index + 1) if last_index is not None else 0
     rows = [
@@ -142,35 +157,14 @@ def extract_file_text(filename: str, data: bytes) -> str:
 
 
 def _extract_pdf(data: bytes) -> str:
-    import io
-    from pypdf import PdfReader
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        pages = [page.extract_text() or "" for page in reader.pages]
-        text_value = "\n\n".join(pages).strip()
-    except Exception as e:
-        logger.info("PDF parse failed: %s", e)
-        raise HTTPException(status_code=400, detail="Could not parse that PDF.")
+    text_value = file_extract.extract("pdf", data)
     if not text_value:
         raise HTTPException(status_code=400, detail="PDF had no extractable text (scanned/image PDFs aren't supported).")
     return text_value
 
 
 def _extract_docx(data: bytes) -> str:
-    import io
-    from docx import Document
-    try:
-        doc = Document(io.BytesIO(data))
-        parts = [p.text for p in doc.paragraphs if p.text.strip()]
-        for table in doc.tables:
-            for row in table.rows:
-                row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
-                if row_text:
-                    parts.append(row_text)
-        text_value = "\n".join(parts).strip()
-    except Exception as e:
-        logger.info("DOCX parse failed: %s", e)
-        raise HTTPException(status_code=400, detail="Could not parse that DOCX.")
+    text_value = file_extract.extract("docx", data)
     if not text_value:
         raise HTTPException(status_code=400, detail="DOCX had no extractable text.")
     return text_value
